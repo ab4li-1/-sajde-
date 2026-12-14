@@ -1,0 +1,546 @@
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local lp = Players.LocalPlayer
+local builtParts = {}
+local busy = false
+
+local function getSafeGuiParent()
+	if type(gethui) == "function" then
+		local ok, hui = pcall(gethui)
+		if ok and hui then return hui end
+	end
+	local okCore, core = pcall(function() return CoreGui end)
+	if okCore and core then
+		local testFolder = Instance.new("Folder")
+		local canUse = pcall(function()
+			testFolder.Parent = core
+			testFolder:Destroy()
+		end)
+		if canUse then return core end
+	end
+	return lp and (lp:FindFirstChildOfClass("PlayerGui") or lp:WaitForChild("PlayerGui", 10))
+end
+
+local function getEp()
+	local char = lp and lp.Character
+	local bp = lp and lp:FindFirstChild("Backpack")
+
+	local function checkTool(tool)
+		if tool and tool:IsA("Tool") then
+			local sync = tool:FindFirstChild("SyncAPI")
+			if sync then
+				local ep = sync:FindFirstChild("ServerEndpoint")
+				if ep and (ep:IsA("RemoteFunction") or ep:IsA("RemoteEvent")) then
+					return ep
+				end
+			end
+			for _, desc in ipairs(tool:GetDescendants()) do
+				if desc.Name == "ServerEndpoint" and (desc:IsA("RemoteFunction") or desc:IsA("RemoteEvent")) then
+					return desc
+				end
+			end
+		end
+		return nil
+	end
+
+	if char then
+		for _, item in ipairs(char:GetChildren()) do
+			local ep = checkTool(item)
+			if ep then return ep end
+		end
+	end
+	if bp then
+		for _, item in ipairs(bp:GetChildren()) do
+			local ep = checkTool(item)
+			if ep then
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				if hum then
+					pcall(function() hum:EquipTool(item) end)
+					task.wait(0.08)
+				end
+				return ep
+			end
+		end
+	end
+
+	for _, root in ipairs({char, bp, ReplicatedStorage, Workspace}) do
+		if root then
+			for _, d in ipairs(root:GetDescendants()) do
+				if (d:IsA("RemoteFunction") or d:IsA("RemoteEvent")) and d.Name == "ServerEndpoint" then
+					return d
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function callEp(ep, ...)
+	if not ep then return nil end
+	if ep:IsA("RemoteFunction") then
+		local ok, r = pcall(function(...) return ep:InvokeServer(...) end, ...)
+		return ok and r or nil
+	elseif ep:IsA("RemoteEvent") then
+		local ok = pcall(function(...) ep:FireServer(...) end, ...)
+		return ok and true or nil
+	end
+	return nil
+end
+
+local function addSyncTexture(ep, part, face, tex)
+	if not part or not tex or tex == "" then return end
+	pcall(function()
+		callEp(ep, "CreateTextures", {{Part = part, Face = face, TextureType = "Decal"}})
+		callEp(ep, "SyncTexture", {{Part = part, Face = face, TextureType = "Decal", Texture = tex}})
+	end)
+end
+
+local function makePart(ep, cf, sz, col, mat, collide, trans)
+	local p = callEp(ep, "CreatePart", "Normal", cf, Workspace)
+	if type(p) == "table" then p = p[1] end
+	if typeof(p) ~= "Instance" or not p:IsA("BasePart") then return nil end
+	table.insert(builtParts, p)
+	pcall(function()
+		callEp(ep, "SyncAnchor", {{Part = p, Anchored = true}})
+		callEp(ep, "SyncResize", {{Part = p, CFrame = cf, Size = sz}})
+		callEp(ep, "SyncMove", {{Part = p, CFrame = cf}})
+		callEp(ep, "SyncColor", {{Part = p, Color = col, UnionColoring = false}})
+		callEp(ep, "SyncMaterial", {{Part = p, Material = mat or Enum.Material.SmoothPlastic, Transparency = trans or 0}})
+		if collide == false then
+			callEp(ep, "SyncCollision", {{Part = p, CanCollide = false}})
+		end
+	end)
+	return p
+end
+
+local function makeRoundHead(ep, cf, sz, col, faceTex)
+	local hp = makePart(ep, cf, sz, col, Enum.Material.SmoothPlastic, false, 0)
+	if hp then
+		pcall(function()
+			callEp(ep, "CreateMeshes", {{Part = hp}})
+			callEp(ep, "SyncMesh", {{Part = hp, MeshType = Enum.MeshType.Head, Scale = Vector3.new(1.25, 1.25, 1.25)}})
+		end)
+		if faceTex and faceTex ~= "" then
+			addSyncTexture(ep, hp, Enum.NormalId.Front, faceTex)
+		end
+	end
+	return hp
+end
+
+local function buildCarpet(ep, cf, w, l)
+	local navy = Color3.fromRGB(16, 36, 84)
+	local crimson = Color3.fromRGB(134, 24, 38)
+	local gold = Color3.fromRGB(218, 178, 55)
+	local turquoise = Color3.fromRGB(28, 128, 124)
+
+	makePart(ep, cf * CFrame.new(0, 0.08, 0), Vector3.new(w, 0.16, l), navy, Enum.Material.Fabric, true, 0)
+	makePart(ep, cf * CFrame.new(0, 0.1, -(l * 0.5)), Vector3.new(w + 0.8, 0.2, 0.8), gold, Enum.Material.Fabric)
+	makePart(ep, cf * CFrame.new(0, 0.1, (l * 0.5)), Vector3.new(w + 0.8, 0.2, 0.8), gold, Enum.Material.Fabric)
+	makePart(ep, cf * CFrame.new(-(w * 0.5), 0.1, 0), Vector3.new(0.8, 0.2, l), gold, Enum.Material.Fabric)
+	makePart(ep, cf * CFrame.new((w * 0.5), 0.1, 0), Vector3.new(0.8, 0.2, l), gold, Enum.Material.Fabric)
+	makePart(ep, cf * CFrame.new(0, 0.11, -(l * 0.42)), Vector3.new(w - 1.2, 0.18, 0.85), crimson, Enum.Material.Fabric)
+	makePart(ep, cf * CFrame.new(0, 0.11, (l * 0.42)), Vector3.new(w - 1.2, 0.18, 0.85), crimson, Enum.Material.Fabric)
+
+	local mw = math.min(w * 0.3, 8.0)
+	local ml = math.min(l * 0.3, 8.0)
+	makePart(ep, cf * CFrame.new(0, 0.12, 0), Vector3.new(mw, 0.18, ml), crimson, Enum.Material.Fabric, false, 0)
+	makePart(ep, cf * CFrame.new(0, 0.13, 0), Vector3.new(mw * 0.62, 0.19, ml * 0.62), turquoise, Enum.Material.Fabric, false, 0)
+	makePart(ep, cf * CFrame.new(0, 0.14, 0), Vector3.new(mw * 0.32, 0.2, ml * 0.32), gold, Enum.Material.Fabric, false, 0)
+end
+
+local function buildCornerFlag(ep, baseCF)
+	local poleH = 8.5
+	local flagW = 4.6
+	local flagH = 2.6
+
+	makePart(ep, baseCF * CFrame.new(0, 0.25, 0), Vector3.new(1.1, 0.5, 1.1), Color3.fromRGB(218, 178, 55), Enum.Material.Metal, true, 0)
+	makePart(ep, baseCF * CFrame.new(0, poleH * 0.5, 0), Vector3.new(0.24, poleH, 0.24), Color3.fromRGB(235, 235, 240), Enum.Material.Metal, false, 0)
+
+	local clothCF = baseCF * CFrame.new(flagW * 0.5 + 0.12, poleH - (flagH * 0.5) - 0.2, 0)
+	local clothP = makePart(ep, clothCF, Vector3.new(flagW, flagH, 0.14), Color3.fromRGB(16, 62, 36), Enum.Material.Fabric, false, 0)
+
+	if clothP then
+		pcall(function()
+			for _, face in ipairs({Enum.NormalId.Front, Enum.NormalId.Back}) do
+				local sg = Instance.new("SurfaceGui")
+				sg.Face = face
+				sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+				sg.PixelsPerStud = 65
+				sg.Parent = clothP
+
+				local lbl = Instance.new("TextLabel")
+				lbl.Size = UDim2.new(1, 0, 1, 0)
+				lbl.BackgroundTransparency = 1
+				lbl.TextColor3 = Color3.fromRGB(255, 235, 95)
+				lbl.TextStrokeTransparency = 0.25
+				lbl.TextScaled = true
+				lbl.Font = Enum.Font.SourceSansBold
+				lbl.Text = "ALLAH"
+				lbl.Parent = sg
+			end
+		end)
+	end
+end
+
+local function buildCharacterClonerCopy(ep, char, copyBaseCF)
+	local sourceRoot = char:FindFirstChild("HumanoidRootPart")
+	if not sourceRoot then return end
+
+	local shirt = char:FindFirstChildOfClass("Shirt")
+	local pants = char:FindFirstChildOfClass("Pants")
+	local shirtTex = shirt and shirt.ShirtTemplate or ""
+	local pantsTex = pants and pants.PantsTemplate or ""
+
+	local headP = char:FindFirstChild("Head")
+	local faceDec = headP and headP:FindFirstChildOfClass("Decal")
+	local faceTex = (faceDec and faceDec.Texture) or "rbxasset://textures/face.png"
+
+	local minFootOffsetY = -3.0
+	for _, obj in ipairs(char:GetChildren()) do
+		if obj:IsA("BasePart") and obj.Name ~= "HumanoidRootPart" and obj.Transparency < 0.95 then
+			local rel = sourceRoot.CFrame:ToObjectSpace(obj.CFrame)
+			local bottomY = rel.Y - (obj.Size.Y * 0.5)
+			if bottomY < minFootOffsetY then
+				minFootOffsetY = bottomY
+			end
+		end
+	end
+	local rootTargetCF = copyBaseCF * CFrame.new(0, -minFootOffsetY, 0)
+
+	local tasks = {}
+
+	for _, obj in ipairs(char:GetChildren()) do
+		if obj:IsA("BasePart") and obj.Name ~= "HumanoidRootPart" and obj.Transparency < 0.95 then
+			local relCF = sourceRoot.CFrame:ToObjectSpace(obj.CFrame)
+			local objName = obj.Name
+			local isLeftArm = (objName == "Left Arm" or objName == "LeftUpperArm")
+			local isRightArm = (objName == "Right Arm" or objName == "RightUpperArm")
+
+			local targetCF = rootTargetCF * relCF
+			if isLeftArm then
+				local armHalf = obj.Size.Y * 0.5
+				local shoulderRel = relCF * CFrame.new(0, armHalf, 0)
+				targetCF = (rootTargetCF * shoulderRel) * CFrame.Angles(math.rad(180), 0, math.rad(-8)) * CFrame.new(0, armHalf, 0)
+			elseif isRightArm then
+				local armHalf = obj.Size.Y * 0.5
+				local shoulderRel = relCF * CFrame.new(0, armHalf, 0)
+				targetCF = (rootTargetCF * shoulderRel) * CFrame.Angles(math.rad(180), 0, math.rad(8)) * CFrame.new(0, armHalf, 0)
+			end
+
+			local size = obj.Size
+			local color = obj.Color
+			local mat = obj.Material
+			local trans = obj.Transparency
+
+			table.insert(tasks, function()
+				if objName == "Head" then
+					makeRoundHead(ep, targetCF, size, color, faceTex)
+					return
+				end
+
+				local p = makePart(ep, targetCF, size, color, mat, true, trans)
+				if p then
+					if shirtTex ~= "" and (objName == "Torso" or objName:find("Arm") or objName == "UpperTorso") then
+						for _, f in ipairs({Enum.NormalId.Front, Enum.NormalId.Back, Enum.NormalId.Left, Enum.NormalId.Right}) do
+							addSyncTexture(ep, p, f, shirtTex)
+						end
+					end
+					if pantsTex ~= "" and (objName:find("Leg") or objName == "LowerTorso") then
+						for _, f in ipairs({Enum.NormalId.Front, Enum.NormalId.Back, Enum.NormalId.Left, Enum.NormalId.Right}) do
+							addSyncTexture(ep, p, f, pantsTex)
+						end
+					end
+				end
+			end)
+		elseif obj:IsA("Accessory") then
+			local handle = obj:FindFirstChild("Handle")
+			if handle and handle:IsA("BasePart") then
+				local relCF = sourceRoot.CFrame:ToObjectSpace(handle.CFrame)
+				local targetCF = rootTargetCF * relCF
+				local size = handle.Size
+				local color = handle.Color
+				local mat = handle.Material
+				local trans = handle.Transparency
+				local mesh = handle:FindFirstChildOfClass("SpecialMesh")
+				local meshData = mesh and {
+					MeshType = mesh.MeshId and mesh.MeshId ~= "" and Enum.MeshType.FileMesh or mesh.MeshType,
+					MeshId = mesh.MeshId,
+					TextureId = mesh.TextureId,
+					Scale = mesh.Scale
+				} or nil
+
+				table.insert(tasks, function()
+					local accPart = makePart(ep, targetCF, size, color, mat, false, trans)
+					if accPart and meshData then
+						pcall(function()
+							callEp(ep, "CreateMeshes", {{Part = accPart}})
+							meshData.Part = accPart
+							callEp(ep, "SyncMesh", {meshData})
+						end)
+					end
+				end)
+			end
+		end
+	end
+
+	local remaining = #tasks
+	if remaining > 0 then
+		local doneEvent = Instance.new("BindableEvent")
+		for _, fn in ipairs(tasks) do
+			task.spawn(function()
+				pcall(fn)
+				remaining -= 1
+				if remaining <= 0 then
+					doneEvent:Fire()
+				end
+			end)
+		end
+		doneEvent.Event:Wait()
+		doneEvent:Destroy()
+	end
+end
+
+local function attachLabel(ep, bodyPivot, torsoSz, torsoPart)
+	if not torsoPart then return end
+	local badge = makePart(ep, bodyPivot * CFrame.new(0, torsoSz.Y * 0.55, torsoSz.Z * 0.55), Vector3.new(torsoSz.X * 0.92, torsoSz.Y * 0.45, 0.08), Color3.fromRGB(16, 48, 28), Enum.Material.SmoothPlastic, false, 0)
+
+	pcall(function()
+		local s1 = Instance.new("SurfaceGui")
+		s1.Face = Enum.NormalId.Back
+		s1.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		s1.PixelsPerStud = 55
+		s1.Parent = torsoPart
+		local l1 = Instance.new("TextLabel")
+		l1.Size = UDim2.new(1, 0, 1, 0)
+		l1.BackgroundTransparency = 1
+		l1.TextColor3 = Color3.fromRGB(255, 240, 110)
+		l1.TextScaled = true
+		l1.Font = Enum.Font.SourceSansBold
+		l1.Text = "WE LOVE ALLAH"
+		l1.Parent = s1
+	end)
+
+	if badge then
+		pcall(function()
+			local s2 = Instance.new("SurfaceGui")
+			s2.Face = Enum.NormalId.Back
+			s2.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+			s2.PixelsPerStud = 60
+			s2.Parent = badge
+			local l2 = Instance.new("TextLabel")
+			l2.Size = UDim2.new(1, 0, 1, 0)
+			l2.BackgroundTransparency = 1
+			l2.TextColor3 = Color3.fromRGB(255, 235, 95)
+			l2.TextScaled = true
+			l2.Font = Enum.Font.SourceSansBold
+			l2.Text = "WE LOVE ALLAH"
+			l2.Parent = s2
+		end)
+	end
+end
+
+local function buildProstratingFacingCopy(ep, baseCF, skinCol)
+	local s = 0.92
+	local legSz = Vector3.new(1, 2, 1) * s
+	local torsoSz = Vector3.new(2, 2, 1) * s
+	local armSz = Vector3.new(1, 2, 1) * s
+	local headSz = Vector3.new(1.2, 1.2, 1.2) * s
+	local cloth = Color3.fromRGB(28, 34, 42)
+
+	makePart(ep, baseCF * CFrame.new(-0.5 * s, legSz.Y * 0.35, legSz.Z * 0.55) * CFrame.Angles(math.rad(-75), 0, 0), legSz, cloth, Enum.Material.Fabric, false, 0)
+	makePart(ep, baseCF * CFrame.new(0.5 * s, legSz.Y * 0.35, legSz.Z * 0.55) * CFrame.Angles(math.rad(-75), 0, 0), legSz, cloth, Enum.Material.Fabric, false, 0)
+
+	local hipCF = baseCF * CFrame.new(0, legSz.Y * 0.55, legSz.Z * 0.3)
+	local bodyPivot = hipCF * CFrame.Angles(math.rad(-88), 0, 0)
+
+	local tp = makePart(ep, bodyPivot * CFrame.new(0, torsoSz.Y * 0.5, 0), torsoSz, cloth, Enum.Material.Fabric, false, 0)
+	attachLabel(ep, bodyPivot, torsoSz, tp)
+
+	makePart(ep, bodyPivot * CFrame.new(-1.5 * s, torsoSz.Y * 0.65, -armSz.Z * 0.3) * CFrame.Angles(math.rad(-25), 0, 0), armSz, skinCol, Enum.Material.SmoothPlastic, false, 0)
+	makePart(ep, bodyPivot * CFrame.new(1.5 * s, torsoSz.Y * 0.65, -armSz.Z * 0.3) * CFrame.Angles(math.rad(-25), 0, 0), armSz, skinCol, Enum.Material.SmoothPlastic, false, 0)
+
+	local headCF = bodyPivot * CFrame.new(0, torsoSz.Y + (headSz.Y * 0.48), 0) * CFrame.Angles(math.rad(-25), 0, 0)
+	makeRoundHead(ep, headCF, headSz, skinCol, "rbxasset://textures/face.png")
+end
+
+task.spawn(function()
+	local parentGui = getSafeGuiParent()
+	if not parentGui then return end
+
+	local oldGui = parentGui:FindFirstChild("AB4LI1_Panel")
+	if oldGui then
+		pcall(function() oldGui:Destroy() end)
+	end
+
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "AB4LI1_Panel"
+	sg.ResetOnSpawn = false
+	sg.DisplayOrder = 999999
+	sg.Parent = parentGui
+
+	local frame = Instance.new("Frame")
+	frame.Size = UDim2.new(0, 276, 0, 166)
+	frame.Position = UDim2.new(0.08, 0, 0.25, 0)
+	frame.BackgroundColor3 = Color3.fromRGB(22, 24, 34)
+	frame.BorderSizePixel = 0
+	frame.Active = true
+	frame.Draggable = true
+	frame.Parent = sg
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 8)
+	corner.Parent = frame
+
+	-- دور پنل RGB
+	local rgbStroke = Instance.new("UIStroke")
+	rgbStroke.Thickness = 2.5
+	rgbStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	rgbStroke.Color = Color3.fromRGB(255, 220, 60)
+	rgbStroke.Parent = frame
+
+	local topBar = Instance.new("Frame")
+	topBar.Size = UDim2.new(1, 0, 0, 38)
+	topBar.BackgroundColor3 = Color3.fromRGB(35, 40, 58)
+	topBar.BorderSizePixel = 0
+	topBar.Parent = frame
+
+	local topCorner = Instance.new("UICorner")
+	topCorner.CornerRadius = UDim.new(0, 8)
+	topCorner.Parent = topBar
+
+	-- متن عنوان بالای پنل (RGB)
+	local titleLbl = Instance.new("TextLabel")
+	titleLbl.Size = UDim2.new(1, -42, 1, 0)
+	titleLbl.Position = UDim2.new(0, 12, 0, 0)
+	titleLbl.BackgroundTransparency = 1
+	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+	titleLbl.TextColor3 = Color3.fromRGB(255, 220, 60)
+	titleLbl.TextSize = 15
+	titleLbl.Font = Enum.Font.SourceSansBold
+	titleLbl.Text = "AB4LI-1"
+	titleLbl.Parent = topBar
+
+	task.spawn(function()
+		local hue = 0
+		while sg.Parent do
+			local dt = RunService.RenderStepped:Wait()
+			hue = (hue + dt * 0.28) % 1
+			local rgbCol = Color3.fromHSV(hue, 0.9, 1)
+			rgbStroke.Color = rgbCol
+			titleLbl.TextColor3 = rgbCol
+		end
+	end)
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.Size = UDim2.new(0, 26, 0, 26)
+	closeBtn.Position = UDim2.new(1, -32, 0, 6)
+	closeBtn.BackgroundColor3 = Color3.fromRGB(200, 45, 45)
+	closeBtn.BorderSizePixel = 0
+	closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	closeBtn.TextSize = 16
+	closeBtn.Font = Enum.Font.SourceSansBold
+	closeBtn.Text = "×"
+	closeBtn.Parent = topBar
+
+	local closeCorner = Instance.new("UICorner")
+	closeCorner.CornerRadius = UDim.new(0, 5)
+	closeCorner.Parent = closeBtn
+
+	closeBtn.MouseButton1Click:Connect(function()
+		sg:Destroy()
+	end)
+
+	local buildBtn = Instance.new("TextButton")
+	buildBtn.Size = UDim2.new(1, -24, 0, 46)
+	buildBtn.Position = UDim2.new(0, 12, 0, 50)
+	buildBtn.BackgroundColor3 = Color3.fromRGB(25, 130, 230)
+	buildBtn.BorderSizePixel = 0
+	buildBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	buildBtn.TextSize = 14
+	buildBtn.Font = Enum.Font.SourceSansBold
+	buildBtn.Text = "ساخت صحنه"
+	buildBtn.Parent = frame
+
+	local buildCorner = Instance.new("UICorner")
+	buildCorner.CornerRadius = UDim.new(0, 6)
+	buildCorner.Parent = buildBtn
+
+	local clearBtn = Instance.new("TextButton")
+	clearBtn.Size = UDim2.new(1, -24, 0, 44)
+	clearBtn.Position = UDim2.new(0, 12, 0, 108)
+	clearBtn.BackgroundColor3 = Color3.fromRGB(185, 45, 45)
+	clearBtn.BorderSizePixel = 0
+	clearBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	clearBtn.TextSize = 14
+	clearBtn.Font = Enum.Font.SourceSansBold
+	clearBtn.Text = "حذف سازه"
+	clearBtn.Parent = frame
+
+	local clearCorner = Instance.new("UICorner")
+	clearCorner.CornerRadius = UDim.new(0, 6)
+	clearCorner.Parent = clearBtn
+
+	buildBtn.MouseButton1Click:Connect(function()
+		if busy then return end
+		busy = true
+		local char = lp and lp.Character
+		local ep = getEp()
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+
+		if not ep or not char or not root then
+			busy = false
+			return
+		end
+
+		local carpetW, carpetL = 28, 30
+		local carpetCF = root.CFrame * CFrame.new(0, -3.0, -16.0)
+		task.spawn(function() buildCarpet(ep, carpetCF, carpetW, carpetL) end)
+
+		local leftFlagCF = carpetCF * CFrame.new(-(carpetW * 0.45), 0.16, -(carpetL * 0.43))
+		local rightFlagCF = carpetCF * CFrame.new((carpetW * 0.45), 0.16, -(carpetL * 0.43))
+		task.spawn(function() pcall(function() buildCornerFlag(ep, leftFlagCF) end) end)
+		task.spawn(function() pcall(function() buildCornerFlag(ep, rightFlagCF) end) end)
+
+		local copyCF = carpetCF * CFrame.new(0, 0.16, 9.5)
+		task.spawn(function() buildCharacterClonerCopy(ep, char, copyCF) end)
+
+		local skins = {
+			Color3.fromRGB(36, 24, 16),
+			Color3.fromRGB(48, 32, 22),
+			Color3.fromRGB(28, 19, 13),
+			Color3.fromRGB(58, 40, 28),
+		}
+
+		local active = 0
+		for r = 1, 3 do
+			for c = 1, 6 do
+				while active >= 12 do task.wait() end
+				active = active + 1
+				local xOff = ((c - 1) - 2.5) * 3.5
+				local zOff = -7.0 + ((r - 1) * 3.8)
+				local cloneCF = carpetCF * CFrame.new(xOff, 0.16, zOff) * CFrame.Angles(0, math.rad(180), 0)
+				local sk = skins[math.random(1, #skins)]
+				task.spawn(function()
+					pcall(function() buildProstratingFacingCopy(ep, cloneCF, sk) end)
+					active = active - 1
+				end)
+			end
+		end
+
+		while active > 0 do task.wait(0.03) end
+		busy = false
+	end)
+
+	clearBtn.MouseButton1Click:Connect(function()
+		if busy then return end
+		local ep = getEp()
+		if ep and #builtParts > 0 then
+			pcall(function() callEp(ep, "Remove", builtParts) end)
+		end
+		builtParts = {}
+	end)
+end)
